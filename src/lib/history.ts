@@ -1,7 +1,9 @@
 import {
+  calculateItemPriceShares,
   calculateParticipantItemsSubtotal,
   calculateRoundingAdjustmentShares,
   calculateSharedFeeShares,
+  getBillItemTotal,
   type BillParticipant,
   type SavedBill,
 } from "./bill";
@@ -10,7 +12,7 @@ export type BillHistoryItem = {
   id: number;
   name: string;
   quantity: number;
-  unitPrice: number;
+  unitPrice: number | null;
   total: number;
 };
 
@@ -75,6 +77,14 @@ export function getParticipantBreakdowns(
     const items = bill.items.flatMap((item) => {
       const quantity =
         participant.allocations[String(item.id)]?.quantity;
+      const participantQuantities = bill.participants.map(
+        (candidate) =>
+          candidate.allocations[String(item.id)]?.quantity ?? 0,
+      );
+      const total = calculateItemPriceShares(
+        item,
+        participantQuantities,
+      )[index];
       return quantity
         ? [
             {
@@ -82,14 +92,15 @@ export function getParticipantBreakdowns(
               name: item.name,
               quantity,
               unitPrice: item.price,
-              total: item.price * quantity,
+              total,
             },
           ]
         : [];
     });
     const itemsSubtotal = calculateParticipantItemsSubtotal(
       bill.items,
-      participant.allocations,
+      bill.participants,
+      index,
     );
     const additionalFeeShare = feeShares[index] ?? 0;
     const roundingAdjustment = roundingShares[index] ?? 0;
@@ -126,7 +137,7 @@ export function getBillResultSummary(bill: SavedBill): BillResultSummary {
       name: item.name,
       quantity: item.quantity,
       unitPrice: item.price,
-      total: item.price * item.quantity,
+      total: getBillItemTotal(item),
     })),
     fees: bill.fees.map((fee) => ({
       id: fee.id,
@@ -384,9 +395,10 @@ function isHistoryItem(value: unknown): value is BillHistoryItem {
     Boolean(value.name.trim()) &&
     isNonNegativeInteger(value.quantity) &&
     value.quantity > 0 &&
-    isNonNegativeInteger(value.unitPrice) &&
+    (value.unitPrice === null || isNonNegativeInteger(value.unitPrice)) &&
     isNonNegativeInteger(value.total) &&
-    value.unitPrice * value.quantity === value.total
+    (value.unitPrice === null ||
+      value.unitPrice * value.quantity === value.total)
   );
 }
 

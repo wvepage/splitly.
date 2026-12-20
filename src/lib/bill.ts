@@ -1,8 +1,10 @@
 export type BillItem = {
   id: number;
   name: string;
-  price: number;
+  price: number | null;
   quantity: number;
+  totalPrice?: number | null;
+  priceMode?: "unit" | "total";
 };
 
 export type AdditionalFee = {
@@ -71,7 +73,7 @@ export function calculateBillTotals(
   receiptTotal: number | null = null,
 ): BillTotals {
   const itemsSubtotal = items.reduce(
-    (total, item) => total + item.price * item.quantity,
+    (total, item) => total + getBillItemTotal(item),
     0,
   );
   const additionalFeesTotal = fees.reduce(
@@ -92,13 +94,67 @@ export function calculateBillTotals(
   };
 }
 
+export function getBillItemTotal(item: BillItem): number {
+  return item.totalPrice ?? (item.price ?? 0) * item.quantity;
+}
+
+export function calculateItemPriceShares(
+  item: BillItem,
+  participantQuantities: number[],
+): number[] {
+  const totalPrice = getBillItemTotal(item);
+  const allocatedQuantity = participantQuantities.reduce(
+    (total, quantity) => total + quantity,
+    0,
+  );
+  const denominator = Math.max(item.quantity, allocatedQuantity);
+  const unallocatedQuantity = denominator - allocatedQuantity;
+  const quantities = [...participantQuantities, unallocatedQuantity];
+  const divisor = BigInt(denominator);
+  const total = BigInt(totalPrice);
+  const zero = BigInt(0);
+  const one = BigInt(1);
+  const shares = quantities.map((quantity) => {
+    const weightedPrice = total * BigInt(quantity);
+    return {
+      amount: weightedPrice / divisor,
+      remainder: weightedPrice % divisor,
+    };
+  });
+  const remaining = Number(
+    total - shares.reduce((sum, share) => sum + share.amount, zero),
+  );
+  const remainderOrder = shares
+    .map((share, index) => ({ index, remainder: share.remainder }))
+    .sort((left, right) =>
+      left.remainder === right.remainder
+        ? left.index - right.index
+        : left.remainder > right.remainder
+          ? -1
+          : 1,
+    );
+
+  for (let index = 0; index < remaining; index += 1) {
+    shares[remainderOrder[index].index].amount += one;
+  }
+
+  return shares.slice(0, participantQuantities.length).map((share) =>
+    Number(share.amount),
+  );
+}
+
 export function calculateParticipantItemsSubtotal(
   items: BillItem[],
-  allocations: Record<string, ItemAllocation>,
+  participants: BillParticipant[],
+  participantIndex: number,
 ): number {
   return items.reduce((total, item) => {
-    const quantity = allocations[String(item.id)]?.quantity;
-    return total + item.price * (quantity ?? 0);
+    const quantities = participants.map(
+      (participant) =>
+        participant.allocations[String(item.id)]?.quantity ?? 0,
+    );
+    const shares = calculateItemPriceShares(item, quantities);
+    return total + (shares[participantIndex] ?? 0);
   }, 0);
 }
 
@@ -312,9 +368,6 @@ function parseBillItem(value: unknown): BillItem | null {
     !Number.isSafeInteger(value.id) ||
     typeof value.name !== "string" ||
     !value.name.trim() ||
-    typeof value.price !== "number" ||
-    !Number.isSafeInteger(value.price) ||
-    value.price < 0 ||
     typeof value.quantity !== "number" ||
     !Number.isSafeInteger(value.quantity) ||
     value.quantity <= 0
@@ -322,11 +375,49 @@ function parseBillItem(value: unknown): BillItem | null {
     return null;
   }
 
+  const price =
+    value.price === null
+      ? null
+      : typeof value.price === "number" &&
+          Number.isSafeInteger(value.price) &&
+          value.price >= 0
+        ? value.price
+        : undefined;
+  const totalPrice =
+    value.totalPrice === undefined || value.totalPrice === null
+      ? null
+      : typeof value.totalPrice === "number" &&
+          Number.isSafeInteger(value.totalPrice) &&
+          value.totalPrice >= 0
+        ? value.totalPrice
+        : undefined;
+  const priceMode =
+    value.priceMode === undefined ? "unit" : value.priceMode;
+  if (
+    price === undefined ||
+    totalPrice === undefined ||
+    (priceMode !== "unit" && priceMode !== "total") ||
+    (price === null && totalPrice === null) ||
+    (priceMode === "unit" && price === null) ||
+    (priceMode === "total" && totalPrice === null) ||
+    (price !== null &&
+      totalPrice !== null &&
+      (price * value.quantity !== totalPrice ||
+        !Number.isSafeInteger(price * value.quantity))) ||
+    (totalPrice === null &&
+      price !== null &&
+      !Number.isSafeInteger(price * value.quantity))
+  ) {
+    return null;
+  }
+
   return {
     id: value.id,
     name: value.name,
-    price: value.price,
+    price,
     quantity: value.quantity,
+    totalPrice,
+    priceMode,
   };
 }
 

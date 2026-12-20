@@ -151,7 +151,9 @@ export default function SplitResultContent({
                             {item.name}
                           </p>
                           <p className="mt-0.5 text-xs text-black/50">
-                            {item.quantity} × {formatRupiah(item.unitPrice)}
+                            {item.unitPrice === null
+                              ? `${item.quantity} item · dibagi proporsional`
+                              : `${item.quantity} × ${formatRupiah(item.unitPrice)}`}
                           </p>
                         </div>
                         <span className="shrink-0 text-sm font-semibold">

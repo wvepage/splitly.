@@ -40,6 +40,9 @@ type DraftItem = {
   name: string;
   price: number | null;
   priceInput: string;
+  totalPrice: number | null;
+  totalPriceInput: string;
+  priceMode: "unit" | "total";
   quantity: number | null;
   quantityInput: string;
   lineTotal: number | null;
@@ -60,7 +63,7 @@ type DraftFee = {
   sourceText?: string;
 };
 
-type ItemFieldName = "name" | "price" | "quantity";
+type ItemFieldName = "name" | "price" | "totalPrice" | "quantity";
 type FeeFieldName = "feeName" | "feeAmount";
 type FieldErrors = Partial<Record<ItemFieldName, string>>;
 type FeeErrors = Partial<Record<FeeFieldName, string>>;
@@ -71,6 +74,8 @@ function createDraftItem(
     name?: string | null;
     price?: number | null;
     quantity?: number | null;
+    totalPrice?: number | null;
+    priceMode?: "unit" | "total";
     lineTotal?: number | null;
     sourceLineIds?: string[];
     sourceCellIds?: string[];
@@ -79,15 +84,33 @@ function createDraftItem(
     sourceText?: string;
   },
 ): DraftItem {
+  const price = item?.price ?? null;
+  const quantity = item ? item.quantity ?? null : 1;
+  const priceMode =
+    item?.priceMode ??
+    (item &&
+    (item.lineTotal !== null && item.lineTotal !== undefined || price === null)
+      ? "total"
+      : "unit");
+  const totalPrice =
+    item?.totalPrice ??
+    item?.lineTotal ??
+    (priceMode === "unit" && price !== null && quantity !== null
+      ? price * quantity
+      : null);
   return {
     id,
     name: item?.name ?? "",
-    price: item?.price ?? null,
+    price,
     priceInput:
-      item?.price !== null && item?.price !== undefined
-        ? String(item.price).replace(".", ",")
+      price !== null
+        ? String(price).replace(".", ",")
         : "",
-    quantity: item ? item.quantity ?? null : 1,
+    totalPrice,
+    totalPriceInput:
+      totalPrice !== null ? String(totalPrice).replace(".", ",") : "",
+    priceMode,
+    quantity,
     quantityInput: item
       ? item.quantity === null || item.quantity === undefined
         ? ""
@@ -150,14 +173,21 @@ function getItemErrors(item: DraftItem): FieldErrors {
   const errors: FieldErrors = {};
   if (!item.name.trim()) errors.name = "Nama item belum diisi.";
 
-  if (!item.priceInput.trim()) {
-    errors.price = "Harga satuan belum diisi.";
-  } else if (
-    item.price === null ||
-    !Number.isSafeInteger(item.price) ||
-    item.price < 0
+  if (
+    (item.priceInput.trim() && item.price === null) ||
+    (item.price !== null &&
+      (!Number.isSafeInteger(item.price) || item.price < 0))
   ) {
     errors.price = "Masukkan harga yang valid.";
+  }
+
+  if (
+    item.totalPriceInput.trim() &&
+    (item.totalPrice === null ||
+      !Number.isSafeInteger(item.totalPrice) ||
+      item.totalPrice < 0)
+  ) {
+    errors.totalPrice = "Masukkan total harga yang valid.";
   }
 
   if (!item.quantityInput.trim()) {
@@ -168,6 +198,25 @@ function getItemErrors(item: DraftItem): FieldErrors {
     item.quantity <= 0
   ) {
     errors.quantity = "Masukkan jumlah bulat yang lebih dari 0.";
+  }
+
+  if (!item.priceInput.trim() && !item.totalPriceInput.trim()) {
+    errors.totalPrice = "Isi Harga Satuan atau Total Harga.";
+  } else if (
+    item.price !== null &&
+    item.totalPrice !== null &&
+    item.quantity !== null &&
+    item.price * item.quantity !== item.totalPrice
+  ) {
+    errors.totalPrice =
+      "Total Harga harus sama dengan Harga Satuan × Kuantitas.";
+  } else if (
+    item.priceMode === "unit" &&
+    item.price !== null &&
+    item.quantity !== null &&
+    !Number.isSafeInteger(item.price * item.quantity)
+  ) {
+    errors.totalPrice = "Total harga melebihi batas nilai yang didukung.";
   }
   return errors;
 }
@@ -190,15 +239,25 @@ function getFeeErrors(fee: DraftFee): FeeErrors {
 
 function isValidDraftItem(
   item: DraftItem,
-): item is DraftItem & { price: number; quantity: number } {
+): item is DraftItem & { totalPrice: number; quantity: number } {
+  const validPrice =
+    item.price === null ||
+    (Number.isSafeInteger(item.price) && item.price >= 0);
   return (
     item.name.trim().length > 0 &&
-    item.price !== null &&
-    Number.isSafeInteger(item.price) &&
-    item.price >= 0 &&
+    validPrice &&
+    (item.price !== null || item.totalPrice !== null) &&
+    item.totalPrice !== null &&
+    Number.isSafeInteger(item.totalPrice) &&
+    item.totalPrice >= 0 &&
     item.quantity !== null &&
     Number.isSafeInteger(item.quantity) &&
-    item.quantity > 0
+    item.quantity > 0 &&
+    (item.price === null ||
+      item.price * item.quantity === item.totalPrice) &&
+    (item.priceMode !== "unit" || item.price !== null) &&
+    (item.priceMode !== "total" || item.totalPrice !== null) &&
+    Number.isSafeInteger(item.price === null ? 0 : item.price * item.quantity)
   );
 }
 
@@ -261,6 +320,9 @@ export default function ManualPage() {
   const [editedItems, setEditedItems] = useState<DraftItem[] | null>(null);
   const [editedFees, setEditedFees] = useState<DraftFee[] | null>(null);
   const [editingPriceId, setEditingPriceId] = useState<number | null>(null);
+  const [editingTotalPriceId, setEditingTotalPriceId] = useState<number | null>(
+    null,
+  );
   const [editingFeeId, setEditingFeeId] = useState<number | null>(null);
   const [editedReceiptTotal, setEditedReceiptTotal] = useState<
     number | null | undefined
@@ -352,6 +414,7 @@ export default function ManualPage() {
     const editedFields: ReceiptReviewField[] = [];
     if (values.name !== undefined) editedFields.push("name");
     if (values.price !== undefined) editedFields.push("price");
+    if (values.totalPrice !== undefined) editedFields.push("lineTotal");
     if (values.quantity !== undefined) editedFields.push("quantity");
     updateDraftItems((current) =>
       current.map((item) =>
@@ -374,6 +437,96 @@ export default function ManualPage() {
       ),
     );
     setSubmitError(null);
+  }
+
+  function updateUnitPrice(id: number, priceInput: string) {
+    const item = items.find((candidate) => candidate.id === id);
+    if (!item) return;
+    const price = parsePrice(priceInput);
+    const usesUnitPrice = item.priceMode === "unit" || !item.totalPriceInput.trim();
+    const values: Partial<DraftItem> = {
+      price,
+      priceInput,
+      ...(usesUnitPrice ? { priceMode: "unit" as const } : {}),
+    };
+    if (usesUnitPrice) {
+      const totalPrice =
+        price !== null && item.quantity !== null
+          ? price * item.quantity
+          : null;
+      values.totalPrice =
+        totalPrice !== null && Number.isSafeInteger(totalPrice)
+          ? totalPrice
+          : null;
+      values.totalPriceInput =
+        values.totalPrice !== null ? String(values.totalPrice) : "";
+    }
+    updateItem(id, values);
+  }
+
+  function updateItemQuantity(id: number, quantityInput: string) {
+    const item = items.find((candidate) => candidate.id === id);
+    if (!item) return;
+    const quantity =
+      quantityInput === "" ? null : parseQuantity(quantityInput);
+    const usesUnitPrice =
+      item.priceMode === "unit" ||
+      (!item.totalPriceInput.trim() && item.price !== null);
+    const values: Partial<DraftItem> = {
+      quantity,
+      quantityInput,
+      ...(usesUnitPrice ? { priceMode: "unit" as const } : {}),
+    };
+    if (usesUnitPrice) {
+      const totalPrice =
+        item.price !== null && quantity !== null
+          ? item.price * quantity
+          : null;
+      values.totalPrice =
+        totalPrice !== null && Number.isSafeInteger(totalPrice)
+          ? totalPrice
+          : null;
+      values.totalPriceInput =
+        values.totalPrice !== null ? String(values.totalPrice) : "";
+    }
+    updateItem(id, values);
+  }
+
+  function updateItemTotalPrice(id: number, totalPriceInput: string) {
+    const item = items.find((candidate) => candidate.id === id);
+    if (!item) return;
+
+    if (!totalPriceInput.trim()) {
+      updateItem(id, {
+        priceMode: item.price === null ? "total" : "unit",
+        totalPrice: null,
+        totalPriceInput: "",
+      });
+      return;
+    }
+
+    updateItem(id, {
+      priceMode: "total",
+      totalPrice: parsePrice(totalPriceInput),
+      totalPriceInput,
+    });
+  }
+
+  function restoreCalculatedItemTotalPrice(id: number) {
+    const item = items.find((candidate) => candidate.id === id);
+    if (!item || item.price === null || item.totalPriceInput.trim()) return;
+
+    const totalPrice =
+      item.quantity !== null ? item.price * item.quantity : null;
+    const safeTotal =
+      totalPrice !== null && Number.isSafeInteger(totalPrice)
+        ? totalPrice
+        : null;
+    updateItem(id, {
+      priceMode: "unit",
+      totalPrice: safeTotal,
+      totalPriceInput: safeTotal === null ? "" : String(safeTotal),
+    });
   }
 
   function updateFee(id: number, values: Partial<DraftFee>) {
@@ -400,7 +553,15 @@ export default function ManualPage() {
   }
 
   function visibleItemError(item: DraftItem, field: ItemFieldName) {
-    if (!hasAttemptedSubmit && !touchedFields[`${item.id}:${field}`]) {
+    const relatedPriceFieldTouched =
+      field === "totalPrice" &&
+      (touchedFields[`${item.id}:price`] ||
+        touchedFields[`${item.id}:quantity`]);
+    if (
+      !hasAttemptedSubmit &&
+      !touchedFields[`${item.id}:${field}`] &&
+      !relatedPriceFieldTouched
+    ) {
       return undefined;
     }
     return getItemErrors(item)[field];
@@ -432,7 +593,7 @@ export default function ManualPage() {
     for (const item of items) {
       const errors = getItemErrors(item);
       const firstInvalidField = (
-        ["name", "price", "quantity"] as const
+        ["name", "price", "quantity", "totalPrice"] as const
       ).find((field) => errors[field]);
       if (firstInvalidField) {
         focusFirstError(`${item.id}:${firstInvalidField}`);
@@ -470,6 +631,8 @@ export default function ManualPage() {
         name: item.name.trim(),
         price: item.price,
         quantity: item.quantity,
+        totalPrice: item.totalPrice,
+        priceMode: item.priceMode,
       }));
     const savedFees: AdditionalFee[] = fees
       .filter(isValidDraftFee)
@@ -565,8 +728,10 @@ export default function ManualPage() {
   const calculationItems: BillItem[] = items.map((item) => ({
     id: item.id,
     name: item.name,
-    price: item.price ?? 0,
+    price: item.price,
     quantity: item.quantity ?? 0,
+    totalPrice: item.totalPrice,
+    priceMode: item.priceMode,
   }));
   const calculationFees: AdditionalFee[] = fees.map((fee) => ({
     id: fee.id,
@@ -771,6 +936,7 @@ export default function ManualPage() {
                   {items.map((item, index) => {
                     const nameError = visibleItemError(item, "name");
                     const priceError = visibleItemError(item, "price");
+                    const totalPriceError = visibleItemError(item, "totalPrice");
                     const quantityError = visibleItemError(item, "quantity");
                     const inputLineTotal =
                       item.price !== null && item.quantity !== null
@@ -782,10 +948,11 @@ export default function ManualPage() {
                       item.lineTotal !== inputLineTotal;
                     const nameErrorId = `item-${item.id}-name-error`;
                     const priceErrorId = `item-${item.id}-price-error`;
+                    const totalPriceErrorId = `item-${item.id}-total-price-error`;
                     const quantityErrorId = `item-${item.id}-quantity-error`;
 
                     return (
-                      <div key={item.id} className="grid grid-cols-[minmax(0,1fr)_44px] gap-x-3 gap-y-3 rounded-2xl border border-black/10 bg-[#F4F4F2] p-4 sm:grid-cols-[minmax(0,1fr)_140px_90px_44px] sm:gap-3">
+                      <div key={item.id} className="grid grid-cols-[minmax(0,1fr)_44px] gap-x-3 gap-y-3 rounded-2xl border border-black/10 bg-[#F4F4F2] p-4 sm:grid-cols-[minmax(0,1fr)_140px_140px_90px_44px] sm:gap-3">
                         <label className="col-start-1 row-start-1 min-w-0">
                           <span className="mb-1.5 block text-xs font-bold text-black/50">
                             Nama item {index + 1}
@@ -843,10 +1010,7 @@ export default function ManualPage() {
                               }}
                               onChange={(event) => {
                                 const priceInput = event.target.value;
-                                updateItem(item.id, {
-                                  price: parsePrice(priceInput),
-                                  priceInput,
-                                });
+                                updateUnitPrice(item.id, priceInput);
                               }}
                               onBlur={() => {
                                 touchField(`${item.id}:price`);
@@ -862,7 +1026,68 @@ export default function ManualPage() {
                             {priceError && <span id={priceErrorId} className="mt-1 block text-xs text-red-600">{priceError}</span>}
                           </label>
 
-                          <label className="min-w-0">
+                          <label className="order-3 min-w-0 sm:order-none">
+                            <span className="mb-1.5 block text-xs font-bold text-black/50">
+                              Total Harga
+                            </span>
+                            <input
+                              ref={(element) => {
+                                const key = `${item.id}:totalPrice`;
+                                if (element) inputRefs.current.set(key, element);
+                                else inputRefs.current.delete(key);
+                              }}
+                              type="text"
+                              inputMode="decimal"
+                              value={
+                                editingTotalPriceId === item.id
+                                  ? item.totalPriceInput
+                                  : item.totalPrice !== null
+                                    ? formatRupiah(item.totalPrice)
+                                    : item.totalPriceInput
+                              }
+                              onFocus={() => {
+                                setEditingTotalPriceId(item.id);
+                                if (item.totalPrice !== null) {
+                                  updateItem(item.id, {
+                                    totalPriceInput: String(item.totalPrice).replace(".", ","),
+                                  });
+                                }
+                              }}
+                              onChange={(event) =>
+                                updateItemTotalPrice(item.id, event.target.value)
+                              }
+                              onBlur={() => {
+                                touchField(`${item.id}:totalPrice`);
+                                restoreCalculatedItemTotalPrice(item.id);
+                                setEditingTotalPriceId((current) =>
+                                  current === item.id ? null : current,
+                                );
+                              }}
+                              aria-invalid={Boolean(totalPriceError)}
+                              aria-describedby={
+                                totalPriceError ? totalPriceErrorId : undefined
+                              }
+                              placeholder="0"
+                              className={inputClassName(totalPriceError)}
+                            />
+                            {totalPriceError && (
+                              <span
+                                id={totalPriceErrorId}
+                                className="mt-1 block text-xs text-red-600"
+                              >
+                                {totalPriceError}
+                              </span>
+                            )}
+                            {!totalPriceError && (
+                              <span className="mt-1 block text-[11px] leading-4 text-black/45">
+                                {item.priceMode === "unit" && item.price !== null
+                                  ? "Dihitung dari harga satuan × kuantitas."
+                                  : "Pembagian mengikuti kuantitas yang diambil."}
+                              </span>
+                            )}
+                          </label>
+
+                          <label className="order-2 min-w-0 sm:order-none">
                             <span className="mb-1.5 block text-xs font-bold text-black/50">
                               Jumlah
                               {item.reviewFields.includes("quantity") && (
@@ -880,10 +1105,7 @@ export default function ManualPage() {
                               value={item.quantityInput}
                               onChange={(event) => {
                                 const quantityInput = event.target.value;
-                                updateItem(item.id, {
-                                  quantity: quantityInput === "" ? null : parseQuantity(quantityInput),
-                                  quantityInput,
-                                });
+                                updateItemQuantity(item.id, quantityInput);
                               }}
                               onBlur={() => touchField(`${item.id}:quantity`)}
                               aria-invalid={Boolean(quantityError)}
@@ -895,12 +1117,12 @@ export default function ManualPage() {
                           </label>
                         </div>
 
-                        <button type="button" onClick={() => removeItem(item.id)} disabled={items.length === 1} aria-label={`Hapus item ${index + 1}`} className="col-start-2 row-start-1 mt-6 flex h-11 w-11 items-center justify-center justify-self-end rounded-xl border border-black/10 bg-white text-black/60 transition hover:border-red-200 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 sm:col-start-4 sm:row-start-1 sm:justify-self-auto">
+                        <button type="button" onClick={() => removeItem(item.id)} disabled={items.length === 1} aria-label={`Hapus item ${index + 1}`} className="col-start-2 row-start-1 mt-6 flex h-11 w-11 items-center justify-center justify-self-end rounded-xl border border-black/10 bg-white text-black/60 transition hover:border-red-200 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 sm:col-start-5 sm:row-start-1 sm:justify-self-auto">
                           <i className="bi bi-trash3" aria-hidden="true" />
                         </button>
 
                         {item.sourceText && (
-                          <p className="col-span-2 text-xs text-black/50 sm:col-span-4">
+                          <p className="col-span-2 text-xs text-black/50 sm:col-span-5">
                             Teks struk: {item.sourceText}
                             {item.reviewFields.includes("lineTotal") &&
                               item.lineTotal === null && (
@@ -911,7 +1133,7 @@ export default function ManualPage() {
                           </p>
                         )}
                         {item.lineTotal !== null && (
-                          <p className="col-span-2 text-xs text-black/55 sm:col-span-4">
+                          <p className="col-span-2 text-xs text-black/55 sm:col-span-5">
                             Total baris struk: {formatRupiah(item.lineTotal)}
                             {item.reviewFields.includes("lineTotal") && (
                               <span className="ml-2 font-semibold text-amber-700">
@@ -927,10 +1149,10 @@ export default function ManualPage() {
                           </p>
                         )}
 
-                        <div className="col-span-2 flex items-center justify-between border-t border-black/5 pt-3 text-sm sm:col-span-4">
+                        <div className="col-span-2 flex items-center justify-between border-t border-black/5 pt-3 text-sm sm:col-span-5">
                           <span className="text-xs font-semibold text-black/50">Subtotal pesanan</span>
                           <span className="font-bold">
-                            {formatRupiah((item.price ?? 0) * (item.quantity ?? 0))}
+                            {formatRupiah(item.totalPrice ?? 0)}
                           </span>
                         </div>
                       </div>

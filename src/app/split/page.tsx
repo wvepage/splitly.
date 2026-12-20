@@ -17,6 +17,7 @@ import {
   calculateSharedFeeShares,
   formatRupiah,
   formatSignedRupiah,
+  getBillItemTotal,
   getBillStoreSnapshot,
   getServerBillStoreSnapshot,
   parseBillSnapshot,
@@ -252,7 +253,8 @@ export default function SplitPage() {
       (participant, index) =>
         calculateParticipantItemsSubtotal(
           currentBill.items,
-          participant.allocations,
+          currentBill.participants,
+          index,
         ) +
         feeShares[index] +
         roundingShares[index],
@@ -310,7 +312,8 @@ export default function SplitPage() {
     state.status === "ready" && activeParticipant
       ? calculateParticipantItemsSubtotal(
           state.bill.items,
-          activeParticipant.allocations,
+          state.bill.participants,
+          activeParticipantIndex,
         )
       : 0;
   const activeFeeShare =
@@ -368,11 +371,13 @@ export default function SplitPage() {
                     <div className="min-w-0">
                       <p className="break-words text-sm font-bold">{item.name}</p>
                       <p className="mt-1 text-xs text-black/55">
-                        {item.quantity} × {formatRupiah(item.price)}
+                        {item.price !== null
+                          ? `${item.quantity} × ${formatRupiah(item.price)}`
+                          : `${item.quantity} item · total ${formatRupiah(getBillItemTotal(item))}`}
                       </p>
                     </div>
                     <p className="shrink-0 text-right text-sm font-bold">
-                      {formatRupiah(item.price * item.quantity)}
+                      {formatRupiah(getBillItemTotal(item))}
                     </p>
                   </div>
                 ))}
@@ -723,7 +728,9 @@ export default function SplitPage() {
                                   </p>
                                 )}
                                 <p className="mt-1 text-xs text-black/50">
-                                  {formatRupiah(item.price)} per item
+                                  {item.price !== null
+                                    ? `${formatRupiah(item.price)} per item`
+                                    : `${formatRupiah(getBillItemTotal(item))} total untuk ${item.quantity} item · dibagi proporsional`}
                                 </p>
                                 {selected && (
                                   <label className="mt-2 flex w-full min-w-0 flex-nowrap items-center gap-1.5 text-[11px] font-semibold leading-none text-black/60 sm:gap-2 sm:text-xs">
