@@ -12,9 +12,9 @@ export default function Home() {
       <main className="mx-auto grid min-h-[calc(100vh-80px)] w-full max-w-6xl content-start items-center gap-6 px-5 pt-8 pb-12 sm:px-8 sm:pt-12 sm:pb-12 lg:grid-cols-[1.05fr_0.95fr] lg:content-center lg:gap-12 lg:py-16">
         <section className="order-2 max-w-xl lg:order-1">
           <h1 className="text-4xl font-semibold leading-[1.08] tracking-[-0.04em] sm:text-5xl lg:text-6xl">
-            Bagi tagihan,{" "}
+            Split your bills,{" "}
             <span className="underline decoration-[#F2D94E] decoration-8 underline-offset-4">
-              tanpa ribet.
+              simply.
             </span>
           </h1>
           <p className="mt-6 max-w-lg text-base leading-7 text-black/65 sm:text-lg">
